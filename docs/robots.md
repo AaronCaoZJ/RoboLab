@@ -13,10 +13,22 @@ Each robot file defines:
 - **Proprioception observations** — Joint positions, gripper state, EE pose
 - **Contact gripper** — Prim paths for contact detection on gripper fingers
 
+### DROID asset on Isaac Sim 6
+
+The DROID configuration uses `assets/robots/franka_robotiq_2f_85_isaac60.usd`.
+It is a compatibility derivative of the original flattened Franka + Robotiq
+asset: exactly eight Robotiq visual prototype roots are de-instanced because
+Isaac Sim 6 can otherwise omit them from RTX renders. The articulation, rigid
+bodies, joints, collision prims, meshes, link paths, and the original asset are
+unchanged. `tests/test_droid_isaac60_asset.py` locks those structural invariants
+when USD Python bindings are available.
+
 Coordinate frames for observations, actions, and recorded data are a contract,
 not a convention — see [frames.md](frames.md). In short: EE observations and
 recordings are relative to the robot's root link, Cartesian actions are always
 interpreted in the robot-root frame, and scene/object data is env-local.
+Author config rotations explicitly in WXYZ, including identity initial states
+and frame/IK offsets; see [authoring config rotations](frames.md#authoring-config-rotations).
 
 ### Table Fixture
 
@@ -25,7 +37,7 @@ the **robot**, not the scene: at registration time the env factory deactivates
 the legacy `franka_table` prim still authored inside task scene USDs and
 spawns the fixture the robot declares, at the declared pose.
 
-A robot declares its fixture via two optional class-attribute labels, read by
+A robot declares its fixture via an optional class-attribute label, read by
 the env factory at registration time:
 
 ```python
@@ -38,13 +50,21 @@ class MyRobotCfg:
 # Standard pedestal (also the default for robots without the label):
 MyRobotCfg.table_fixture = FRANKA_TABLE_FIXTURE
 
-# Robots with their own base — no fixture:
+# Robots that ship their own base or support structure — no fixture:
 MyRobotCfg.table_fixture = None
-
-# Floor-standing robots: rebase the robot root's init z to the scene's
-# authored /GroundPlane height. Default: False.
-MyRobotCfg.root_on_scene_ground = True
 ```
+
+Floor-standing robots declare the `root_z_above_ground` label in the robot
+cfg: the distance from the robot root to its lowest colliders (measure it
+with `debug/scripts/check_standing_contact.py`). The env factory rebases the
+root onto each scene's authored `/GroundPlane` plus that offset, so the robot
+stands exactly on the floor at any scene ground height. Grounds are per-scene
+(`tests/test_scene_ground.py` locks them): canonical scenes author −0.697
+(tabletop at the env origin); a set of legacy scenes keeps its original −0.65
+ground to preserve replay compatibility with existing recordings — the task
+table is a dynamic body resting on the floor, so the ground height sets the
+tabletop height. Because robot, table, and objects all stand on the same
+floor, their relative geometry is identical in every scene.
 
 You can also declare your own fixture directly in the robot file — any USD,
 posed relative to the env origin or the robot root:
@@ -57,6 +77,79 @@ MyRobotCfg.table_fixture = TableFixtureCfg(
     frame="robot",               # "robot" = relative to robot root, "origin" = env origin
 )
 ```
+
+### Single vs. Multi-Articulation Robots
+
+A robot embodiment is one or more **articulations** (scene assets). The primary
+articulation must be named `robot`; additional ones take their own names (e.g.
+`left_robot`). Which shape to pick:
+
+- **Single articulation** — the hardware is one connected kinematic tree, even
+  with two arms (e.g. a humanoid with torso, head, both arms, and both grippers
+  in one tree). Prefer this whenever the source asset allows it.
+- **Multiple articulations** — the units are mechanically independent robots
+  evaluated as one embodiment (e.g. two independently mounted arms).
+
+Most of the framework is articulation-count agnostic:
+
+- **Actions** — each action term binds its own `asset_name`; one flat policy
+  action vector can drive any number of articulations.
+- **Observations** — obs terms are functions and may read any scene asset.
+- **States and replay** — the `states` recorder and initial-state recorder use
+  `scene.get_state()`, which covers every articulation keyed by asset name, so
+  recording and replay need no per-robot wiring. Note that consumers of a
+  multi-articulation robot's dataset must read all of its keys, not just
+  `robot`.
+- **Contacts** — `contact_gripper` labels carry full prim paths, so each label
+  can point into a different articulation.
+
+The `ee_recorder_bodies` and `gripper_closure_cfg` labels select their
+articulation per entry via the explicit dict form (see the sections below), so
+EE recording and gripper diagnostics cover multi-articulation embodiments too.
+What still assumes the single primary `robot` articulation: the robot-root
+pose recorder, which records `robot`'s root only.
+
+### End-Effector Pose Recording
+
+Every robot cfg **must** declare the `ee_recorder_bodies` label: a dict mapping
+an HDF5 channel name to the articulation body recorded for that channel (pose
+in that articulation's root frame, see [frames.md](frames.md)). There is no
+default — env generation fails with a `ValueError` naming the robot cfg if the
+label is missing. Use `{}` to explicitly disable EE-pose recording.
+
+A bare string value names a body on the primary `robot` articulation. For
+embodiments made of several articulations, use the explicit dict form
+`{"asset": <articulation>, "body": <body>}` per channel (`"asset"` is optional
+and defaults to `"robot"`). An unresolvable asset or body raises an error.
+
+```python
+# Single-arm:
+MyRobotCfg.ee_recorder_bodies = {"ee_pose": "gripper_base_link"}
+
+# Bimanual, single articulation: one channel per arm, both bodies in `robot`
+MyBimanualCfg.ee_recorder_bodies = {
+    "left_ee_pose": "left_arm_ee_link",
+    "right_ee_pose": "right_arm_ee_link",
+}
+
+# Multi-articulation: independent arms as separate scene assets
+MyDualArmCfg.ee_recorder_bodies = {
+    "left_ee_pose": {"asset": "left_robot", "body": "ee_link"},
+    "right_ee_pose": {"asset": "robot", "body": "ee_link"},
+}
+```
+
+Each built-in robot's declared channels are listed in its section of
+[`robolab/robots/README.md`](../robolab/robots/README.md).
+
+The `gripper_closure_cfg` label (gripper failure diagnostics) accepts the same
+two forms per contact label: the legacy tuple `(joint, open, closed)` reads the
+primary `robot` articulation, and the explicit dict form
+`{"asset": ..., "joint": ..., "open": ..., "closed": ...}` selects any
+articulation. Explicit entries raise on an unresolvable asset or joint; legacy
+tuples keep the lenient "unknown joint means not closed" fallback.
+
+### Label Assignment Rules
 
 Assign the labels **after the class definition — and after any subclasses**,
 not in the class body: `@configclass` converts every class member it sees at
@@ -79,6 +172,10 @@ auto_discover_and_create_cfgs(
     # ... other registration kwargs
 )
 ```
+
+Per-robot details — action layouts, registration entry points, smoke-test
+commands, cameras — live in each robot's section of
+[`robolab/robots/README.md`](../robolab/robots/README.md).
 
 ## Defining a Custom Robot
 

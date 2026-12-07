@@ -1,5 +1,98 @@
 # Changelog
 
+## [0.3.3] - 2026-11-15
+
+### Added
+
+- Opt-in Isaac Lab 3.0 beta 2 patch 1 / Isaac Sim 6.0.1 support with
+  Python 3.12, a resolved dependency lock, setup documentation, and task
+  preflight commands. Isaac Sim 5.0 remains the default.
+  ([#47](https://github.com/NVlabs/RoboLab/pull/47))
+- New lighting presets (`lighting_selection=`): nine light-and-sky setups,
+  from the default sphere light to window, ceiling, dark, and spotlight scenes
+  (`docs/lighting.md`).
+- Orchestrated AI-native policy: a Cosmos Action model proposes joint
+  trajectories, and an agent reviews each chunk with camera views and robot
+  state before executing, editing, or replacing it with end-effector
+  corrections.
+- GPU details stored in recordings and compared during replay.
+- Initial-pose randomization (`--init-pose-noise`, with `--init-pose-objects`
+  and `--init-pose-workspace`): each episode starts objects in a different,
+  collision-checked layout that is reproducible per seed. Tasks can keep
+  objects together with `object_groups` or in place with `fixed_objects`
+  (`docs/init_pose_randomization.md`).
+
+### Changed
+
+- The `robolab/tasks/randomize_initial_pose/` task variants are removed; use
+  `--init-pose-noise` instead.
+
+### Fixed
+
+- Removed a bowl and banana that were stuck inside the table in
+  WhiteMugInCenterOfTableTask's scene. Scores on that task may change.
+- DROID/Robotiq rendering and plate/fork USD hierarchies on Isaac Sim 6.
+- Quaternion conversion at simulator boundaries, including explicit WXYZ
+  configuration defaults and consistent orientations in multi-camera resets.
+- Evaluation display-mode detection across Isaac Lab 2 and 3.
+- `env_spacing` passed to `create_env` / `parse_env_cfg` now changes the
+  spacing between parallel environments.
+  ([#41](https://github.com/NVlabs/RoboLab/pull/41))
+- The VoLo runner defaults `--open-loop-horizon` to 8, matching the 8-action
+  chunks the VoLo proxy serves; the old default crashed on the first tool
+  chunk. ([#37](https://github.com/NVlabs/RoboLab/pull/37))
+
+## [0.3.2] - 2026-10-18
+
+### Added
+
+- Astranomy Direct-API and Codex Agent-EEF policy backends, with configurable
+  model access, action representations, history selection, and inference logs.
+- Optional episode context sent once before inference, allowing compatible
+  policy clients to use video demonstrations for in-context learning (ICL).
+- Object-counting task predicates, multiple tracked instruction fields, and
+  support for multi-articulation end-effector recording and gripper labels.
+
+### Changed
+
+- Cosmos3 supports full WebSocket URIs, optional Bearer authentication, and
+  separate policy sessions for parallel environments. Cosmos3 and DreamZero
+  share a MsgPack/NumPy WebSocket transport.
+- Batched policy replans are divided into bounded per-request environment
+  groups.
+
+### Fixed
+
+- Ground meshes no longer occlude cleaning-scene backgrounds.
+- Recorded subtask conditionals resolve correctly during replay.
+
+## [0.3.1] - 2026-08-11
+
+### Added
+
+- Kinova Gen3 (Robotiq 2F-85) fixed-base support: robot config, joint-position
+  environment registrations, and an example runner
+  (`examples/run_kinova_jointpos.py`).
+  ([#23](https://github.com/NVlabs/RoboLab/pull/23))
+- Floor-standing robot support: a robot config can declare the
+  `root_z_above_ground` label (the reach of its lowest colliders below the
+  root), and the environment factory places the root on each task scene's
+  authored ground plane plus that offset (`docs/robots.md`).
+- Per-scene ground-height lock (`tests/test_scene_ground.py`): the task table
+  is a dynamic rigid body resting on the ground plane, so the authored ground
+  height sets the tabletop height and is now locked per scene.
+
+### Changed
+
+- Every robot config must now declare the `ee_recorder_bodies` label mapping
+  HDF5 channel names to the articulation bodies recorded for end-effector
+  pose (`{}` opts out). **Breaking for custom robot configs**: environment
+  generation fails with a `ValueError` naming the config until the label is
+  added — see `docs/robots.md#end-effector-pose-recording`.
+- Remaining task-scene ground planes aligned to the canonical -0.697 height;
+  legacy scenes keep their original -0.65 ground to preserve replay
+  compatibility with existing recordings.
+
 ## [0.3.0] - 2026-08-07
 
 ### Added
@@ -110,6 +203,9 @@ Initial public release: 100+ benchmark tasks,
 DROID and Franka embodiments, server-client policy evaluation (Pi0 family,
 GR00T, DreamZero), and HDF5 episode recording with analysis tools.
 
+[0.3.3]: https://github.com/NVlabs/RoboLab/compare/v0.3.2...v0.3.3
+[0.3.2]: https://github.com/NVlabs/RoboLab/compare/v0.3.1...v0.3.2
+[0.3.1]: https://github.com/NVlabs/RoboLab/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/NVlabs/RoboLab/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/NVlabs/RoboLab/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/NVlabs/RoboLab/compare/v0.1.1...v0.2.0

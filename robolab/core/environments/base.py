@@ -53,18 +53,40 @@ class BaseRecorderManagerCfg(RecorderManagerBaseCfg):
     record_initial_state: InitialStateRecorderCfg = InitialStateRecorderCfg()
     record_states: PostStepStatesRecorderCfg = PostStepStatesRecorderCfg()
     record_actions: PreStepActionsRecorderCfg = PreStepActionsRecorderCfg()
-    record_ee_pose: PostStepEndEffectorPoseRecorderCfg = PostStepEndEffectorPoseRecorderCfg()
+    # EE-pose channels are attached dynamically by create_recorder_config from
+    # the robot cfg's mandatory ee_recorder_bodies label (one term per channel).
     record_robot_root_pose: PostStepRobotRootPoseRecorderCfg = PostStepRobotRootPoseRecorderCfg()
     record_bbox: PostStepBBoxRecorderCfg = PostStepBBoxRecorderCfg()
     record_policy_observations: PreStepFlatPolicyObservationsRecorderCfg | None = None
     record_subtask_completion: SubtaskCompletionRecorderCfg | None = None
     dataset_export_mode: DatasetExportMode = DatasetExportMode.EXPORT_ALL
 
+def resolve_ee_body_label(value: str | dict) -> tuple[str, str]:
+    """Resolve one ``ee_recorder_bodies`` value to ``(articulation name, body name)``.
+
+    A bare string names a body on the primary ``robot`` articulation. The
+    explicit dict form ``{"asset": <articulation>, "body": <body>}`` selects a
+    body on another articulation — required for multi-articulation embodiments
+    (see docs/robots.md). ``"asset"`` is optional and defaults to ``"robot"``.
+    """
+    if isinstance(value, str):
+        return "robot", value
+    if not isinstance(value, dict):
+        raise TypeError(f"ee_recorder_bodies values must be str or dict, got {type(value).__name__}: {value!r}")
+    unknown_keys = set(value) - {"asset", "body"}
+    if unknown_keys:
+        raise ValueError(f"Unknown ee_recorder_bodies keys {sorted(unknown_keys)}; expected 'asset' and 'body'")
+    if "body" not in value:
+        raise ValueError(f"ee_recorder_bodies dict entry is missing 'body': {value!r}")
+    return value.get("asset", "robot"), value["body"]
+
+
 def create_recorder_config(
     include_policy_observations: bool = False,
     include_subtask_tracking: bool = False,
     export_dir: str | None = None,
-    filename: str = "data.hdf5"
+    filename: str = "data.hdf5",
+    ee_recorder_bodies: dict[str, str | dict] | None = None,
 ) -> RecorderManagerBaseCfg:
     """Factory function to create appropriate recorder configuration.
 
@@ -73,16 +95,44 @@ def create_recorder_config(
         include_subtask_tracking: Whether to track subtask completion
         export_dir: Directory to export data to
         filename: Name of the output file
+        ee_recorder_bodies: Mapping of HDF5 channel name -> EE body, one
+            recorder term per entry. Values are a body name on the primary
+            ``robot`` articulation, or ``{"asset": ..., "body": ...}`` to record
+            from another articulation (see ``resolve_ee_body_label``). Required;
+            sourced from the robot cfg's ``ee_recorder_bodies`` label. Pass
+            ``{}`` to disable EE-pose recording.
 
     Returns:
         Configured RecorderManagerBaseCfg instance
     """
+    # No fallback: every robot cfg must declare its EE bodies explicitly.
+    if ee_recorder_bodies is None:
+        raise ValueError(
+            "ee_recorder_bodies is required. Declare the label on the robot cfg, "
+            "e.g. DroidCfg.ee_recorder_bodies = {'ee_pose': 'base_link'}; use {} "
+            "to disable EE-pose recording. See docs/robots.md."
+        )
+
     # Create base config
     config = BaseRecorderManagerCfg(
         export_in_record_pre_reset=False,
         dataset_export_dir_path=export_dir,
         dataset_filename=filename
     )
+
+    # One EE-pose recorder per channel. RecorderManager._prepare_terms iterates
+    # the cfg instance __dict__, so setattr-attached terms are instantiated.
+    for record_key, body_label in ee_recorder_bodies.items():
+        robot_cfg_name, ee_body_name = resolve_ee_body_label(body_label)
+        setattr(
+            config,
+            f"record_{record_key}",
+            PostStepEndEffectorPoseRecorderCfg(
+                record_key=record_key,
+                ee_body_name=ee_body_name,
+                robot_cfg_name=robot_cfg_name,
+            ),
+        )
 
     # Conditionally add policy observations
     if include_policy_observations:
@@ -123,6 +173,13 @@ class RobolabDefaultEnvCfg(ManagerBasedRLEnvCfg):
     rerender_on_reset: bool = True
     seed: int | None = 0
     subtasks: list[dict[str, dict]] | None = None
+    # Task.object_groups and Task.fixed_objects, read by the initial-pose randomization event.
+    object_groups: list[list[str]] | None = None
+    fixed_objects: list[str] | None = None
+    # Set from the robot cfg's mandatory ee_recorder_bodies label (HDF5 channel
+    # name -> EE body name). No default; env generation fails if the robot cfg
+    # omits the label. See docs/robots.md.
+    ee_recorder_bodies: dict[str, str] | None = None
 
     def __post_init__(self):
         if self.observations is None:
@@ -151,7 +208,8 @@ class RobolabDefaultEnvCfg(ManagerBasedRLEnvCfg):
                 include_policy_observations=enable_policy_observations,
                 include_subtask_tracking=enable_subtask_tracking,
                 export_dir=get_output_dir(),
-                filename="data.hdf5"
+                filename="data.hdf5",
+                ee_recorder_bodies=self.ee_recorder_bodies,
             )
 
         self.viewer.cam_prim_path = "/OmniverseKit_Persp"
@@ -163,13 +221,14 @@ class RobolabDefaultEnvCfg(ManagerBasedRLEnvCfg):
         self.scene.env_spacing = 2.0
         self.sim.use_fabric = True
 
-        # PhysX settings. Field availability differs between IsaacLab 2.2
-        # (IsaacSim 5.0) and IsaacLab 2.3 (IsaacSim 5.1): the solver iteration
-        # fields were renamed from num_{position,velocity}_iterations to
-        # max_{position,velocity}_iteration_count. Both name sets are listed
-        # below and each assignment is guarded with hasattr so a single block
-        # configures whichever PhysxCfg schema is present.
+        # Isaac Lab 3 moved the backend config from sim.physx to sim.physics.
         physx = getattr(self.sim, "physx", None)
+        if physx is None and hasattr(self.sim, "physics"):
+            if self.sim.physics is None:
+                from isaaclab_physx.physics import PhysxCfg
+
+                self.sim.physics = PhysxCfg()
+            physx = self.sim.physics
         physx_settings = {
             "gpu_temp_buffer_capacity": 2**30,
             "gpu_heap_capacity": 2**30,

@@ -32,7 +32,7 @@ env.close()
 | `env_spacing` | `float` | `5.0` | Distance in meters between environment origins (see [Multi-Environment Configuration](#multi-environment-configuration)) |
 | `use_fabric` | `bool` | `True` | Use Fabric for physics (see IsaacLab docs) |
 | `events` | `dict` or configclass | `None` | Event configuration to merge into the environment (e.g., pose randomization, camera variation) |
-| `instruction_type` | `str` | `"default"` | Instruction variant to use when the task defines multiple variants |
+| `instruction_type` | `str` or list of `str` | `None` | Optional instruction fields to expose; all fields are exposed by default |
 | `policy` | `str` | `None` | Policy backend name, stored on `env_cfg` for downstream use |
 | `renderer` | `str` | `"realtime"` | RTX renderer: `"realtime"` (RaytracedLighting) or `"pathtracing"` (PathTracing). Recorded in `env_cfg.json` (see [Renderer Selection](#renderer-selection)) |
 | `rendering_mode` | `str` | `None` | Realtime quality preset (`"performance"`, `"balanced"`, `"quality"`); `None` leaves IsaacLab's default (`balanced`) |
@@ -53,23 +53,36 @@ tag_envs = get_envs(tag="pick_place")                # All environments with a t
 tag_envs = get_envs(tag=["spatial", "simple"])        # Multiple tags
 ```
 
-## Instruction Type Selection
+## Instruction Field Selection
 
-When a task defines multiple instruction variants (see [task.md — Instruction Variants](task.md#3-instruction-variants)), you can select which variant to use at runtime:
+When a task defines multiple instruction fields, you can expose all of them or
+request a subset:
 
 ```python
 env, env_cfg = create_env(
     "BananaInBowlTask",
     device="cuda:0",
     num_envs=1,
-    instruction_type="vague",
+    instruction_type=["vague", "video"],
 )
 
-print(env_cfg.instruction)             # e.g., "Put stuff in the bowl"
+print(env_cfg.instruction)             # {"vague": "Put stuff...", "video": "demo.mp4"}
 print(env_cfg._instruction_variants)   # The raw instruction field (dict or str)
 ```
 
-When `instruction_type` is not `"default"`, the type name is appended to the run name for distinguishable output files (e.g., `MyTask_vague_0.mp4`) and recorded in the episode results as `"instruction_type"`.
+The policy receives a dictionary-like object. `instruction["vague"]` returns a
+normal string and records `"vague"` in `instruction_fields_used`. Inspecting
+keys does not count as use. `instruction_fields` records what was exposed.
+
+Exposing a field does not automatically transmit it. A context-aware policy
+client can request selected fields and receive them exactly once before the
+first inference call. See
+[Evaluating a New Policy — Episode Context](policy.md#optional-send-episode-context-once)
+for the client hooks and transport lifecycle.
+
+For CLI evaluation, use `--instruction-type vague video`. Omitting the flag
+exposes all fields. Existing single-string tasks and single-value CLI use remain
+supported.
 
 ## Recorder Manager Patch
 
@@ -102,6 +115,11 @@ env, env_cfg = create_env("BananaInBowlTask", device="cuda:0", num_envs=1, use_f
 end_episode(env)   # Exports recorded data to run_*.hdf5
 env.close()
 ```
+
+When sensor images have different heights, `unpack_image_obs()` keeps each
+individual view at its requested scale and pads shorter views at the bottom
+when building `combined_image`. This allows sensor-video recording without
+changing the images sent to a policy.
 
 ## Multi-Environment Configuration
 
@@ -146,32 +164,15 @@ python policies/pi0_family/run.py --headless --num_envs 10 --num-runs 2
 
 ## Initial Condition Randomization
 
-To randomize object poses between episodes:
+To randomize where objects start between episodes, add `--init-pose-noise X` to any policy runner:
 
-1. Load the env config explicitly using `parse_env_cfg`
-2. Add your desired randomization as an `events` parameter
-3. Pass the modified config to `create_env`
-
-```python
-from robolab.core.environments.runtime import create_env
-from robolab.core.environments.config import parse_env_cfg
-from robolab.core.events.reset_pose import RandomizeInitPoseUniform
-
-env_cfg = parse_env_cfg("BananaInBowlTask",
-    device="cuda:0", seed=42, num_envs=1, use_fabric=True)
-
-env_cfg.events = RandomizeInitPoseUniform.from_params(
-    objects=["banana", "bowl"],
-    pose_range={"x": (-0.1, 0.1), "y": (-0.05, 0.05), "z": (0.0, 0.0)},
-)
-
-env, env_cfg = create_env(env_cfg,
-    device="cuda:0", seed=42, num_envs=1, use_fabric=True)
-
-# Between episodes, reset() will re-randomize poses according to the seed
+```bash
+python policies/pi0_family/run.py --policy pi05 --task BananaInBowlTask --init-pose-noise 0.1
 ```
 
-You can also pass events directly to `create_env` using the `events` parameter. This is not encouraged, however.
+Objects that touch move together, objects that cannot move safely stay put, and every episode's layout is reproducible from `--seed`. See [Initial-Pose Randomization](init_pose_randomization.md) for the options and how layouts are sampled.
+
+Other reset events, such as camera pose variation, can be passed to `create_env` through its `events` parameter. They run after the default scene reset, in the order given:
 
 ```python
 from robolab.core.events.reset_camera import RandomizeCameraPoseUniform
@@ -373,7 +374,7 @@ The built-in `policies/pi0_family/run.py` supports the full set of evaluation fe
 | `--policy BACKEND` | Policy backend (`pi0`, `pi0_fast`, `pi05`, `gr00t`, etc.) | `pi05` |
 | `--num_envs N` | Number of parallel environments (= number of episodes per task) | `1` |
 | `--num-runs N` | Number of sequential runs (default 1). Only increase if GPU memory limits `num_envs`. Total episodes = `num_runs * num_envs`. | `1` |
-| `--instruction-type TYPE` | Instruction variant (`default`, `vague`, `specific`, etc.) | `default` |
+| `--instruction-type FIELD [FIELD ...]` | Optional instruction fields to expose | all fields |
 | `--remote-host HOST` | Policy server host | `localhost` |
 | `--remote-port PORT` | Policy server port | `8000` |
 | `--output-folder-name NAME` | Output folder under `output/`. Reusing a previous folder skips completed episodes. | `<timestamp>_<policy>` |
@@ -421,8 +422,11 @@ python policies/pi0_family/run.py --headless --num_envs 10 --num-runs 2
 # Use a different policy backend (each lives under policies/<policy>/run.py)
 python policies/gr00t/run.py --remote-host 10.0.0.1 --remote-port 5555
 
-# Use a specific instruction variant
+# Expose only one instruction field
 python policies/pi0_family/run.py --task BananaInBowlTask --instruction-type vague
+
+# Expose multiple fields to a multimodal policy
+python policies/pi0_family/run.py --task BananaInBowlTask --instruction-type vague video
 
 # Render with the path tracer (standalone viewport only; see Renderer Selection)
 python policies/pi0_family/run.py --task BananaInBowlTask --renderer pathtracing

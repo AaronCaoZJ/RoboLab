@@ -16,6 +16,7 @@ import torch
 from isaaclab.envs import ManagerBasedRLEnv
 
 from robolab.core.logging.recorder_manager import RobolabRecorderManager
+from robolab.core.utils.isaaclab_compat import prepare_env_cfg
 from robolab.core.world.world_state import get_world
 
 logger = logging.getLogger(__name__)
@@ -32,12 +33,16 @@ class RobolabEnv(ManagerBasedRLEnv):
     """
 
     def __init__(self, cfg, **kwargs):
+        prepare_env_cfg(cfg)
         super().__init__(cfg, **kwargs)
         self._frozen_envs = torch.zeros(self.num_envs, dtype=torch.bool, device=self.device)
         self._pre_step_frozen = self._frozen_envs.clone()  # snapshot before each step()
         self._env_results: dict[int, bool] = {}      # env_id -> True (success) / False (truncated)
         self._env_term_step: dict[int, int] = {}      # env_id -> episode step when terminated
         self._has_stepped = False                     # tracks whether step() has been called
+        # Index of the current run (batch of num_envs episodes); set by the eval runner.
+        # Episode index = run_index * num_envs + env_id, used to seed per-episode randomization.
+        self.run_index = 0
 
     def load_managers(self):
         """Load managers; replace upstream RecorderManager with the streaming-

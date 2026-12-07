@@ -35,6 +35,7 @@ The core concepts are:
 - **[Environment Registration](environment_registration.md)** — How tasks are combined with robot/observation/action configs into runnable Gymnasium environments
 - **[Environment Generation](environment_generation.md)** — Contact sensor creation, subtask trackers, and runtime environment internals
 - **[Running Environments](environment_run.md)** — Creating environments, evaluation scripts, CLI reference, and robustness testing
+- **[Initial-Pose Randomization](init_pose_randomization.md)** — Randomize where objects start with `--init-pose-noise`; grouping, workspace limits, and the scene check
 - **[`num_envs` VRAM size guide](env_vram_size_guide.md)** — Per-task `num_envs` ceiling on L40, measured against pi05
 #### Policy
 - **[Inference Clients](../policies/README.md)** — Built-in policy clients and server setup instructions
@@ -43,6 +44,7 @@ The core concepts are:
 - **[Replaying Recorded Episodes](replay.md)** — Playing back recorded HDF5 episodes: initial-state restore, recorded env config, faithful-reproduction checklist, and state validation
 - **[Analysis and Results Parsing](analysis.md)** — Scripts for summarizing, comparing, and auditing experiment results
 #### Debug
+- **[Isaac Sim 6 support](isaac_sim_6.md)** — Installation, compatibility boundaries, and validation guidance
 - **[Debugging](debug.md)** — Verbose/debug flags, world state inspection, and diagnostic scripts
 - **[Known Issues](known_issues.md)** — Documented bugs and workarounds
 #### Ecosystem

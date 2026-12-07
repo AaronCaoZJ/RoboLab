@@ -12,7 +12,14 @@
 
 ## News
 
-- **[2026/08]** 🔥 [**RoboVoLo**](https://github.com/NVlabs/RoboVoLo) is released — a task library from the [VoLo](https://chicychen.github.io/VoLo/) project extending RoboLab with long-horizon and reasoning-heavy manipulation tasks, evaluated via the bundled [VoLo policy backend](policies/volo/README.md).
+- **[2026/11/15]** 🚀 **v0.3.3** adds [initial-pose randomization](docs/init_pose_randomization.md) (`--init-pose-noise`) for a different collision-checked starting layout every episode, nine [lighting presets](docs/lighting.md), and GPU details in episode recordings. See the [Changelog](CHANGELOG.md).
+- **[2026/10/27]** 🚀 Added opt-in support for **Isaac Lab 3.0 beta and Isaac Sim 6.0.1**, including simulator compatibility updates and DROID rendering fixes. Isaac Sim 5.0 remains the default. See the [setup guide](docs/isaac_sim_6.md). Thanks to Meenal Parakh, Yannick Metz, and Finn Metz!
+- **[2026/10/18]** 🔥 Added [**Astranomy**](https://research.nvidia.com/labs/srl/projects/astranomy/) policy code, using general-purpose models (such as GPT-6 Astra) as a native robot policy.
+- **[2026/10/13]** 🔥 [**LADDER**](https://ladder.insait.ai/) introduces RoboLab-Long, a suite of 44 tasks for evaluating long-horizon manipulation, as part of a 145-task benchmark spanning three simulation suites. See [Task Libraries](docs/ecosystem.md#task-libraries).
+- **[2026/08/19]** 🤖 [**DROID+**](https://github.com/NVlabs/DroidPlus) is released: A simple DROID hardware stack. Your RoboLab policy setup will also work with DROID+.
+- **[2026/08/07]** 🔥 [**RoboVoLo**](https://github.com/NVlabs/RoboVoLo) is released — a task library from the [VoLo](https://chicychen.github.io/VoLo/) project extending RoboLab with long-horizon and reasoning-heavy manipulation tasks, evaluated via the bundled [VoLo policy backend](policies/volo/README.md).
+
+For all updates, including minor improvements and bug fixes, see the [Changelog](CHANGELOG.md).
 
 ## Key Features
 
@@ -20,6 +27,7 @@
 - **Bring your own robot**: Tasks are not tied to a specific robot embodiment, so you can plug in any robot compatible with IsaacLab!
 - **Rich Asset Libraries**: See a list of [objects](assets/objects/README.md), [scenes](assets/scenes/README.md), and curated [backgrounds](assets/backgrounds/README.md) — everything you need to create new scenes and new tasks for your own evaluation needs.
 - **AI-Enabled Workflows**: Generate new scenes and tasks **in minutes** using natural language with the [/robolab-scenegen](skills/robolab-scenegen/) and [/robolab-taskgen](skills/robolab-taskgen/) Claude Code skills.
+- **Selectable Lighting**: Nine [lighting presets and visual choice cards](docs/lighting.md#lighting-choice-cards), configurable through `lighting_selection=` in the Python registration API. Policy runners keep DROID's original lighting by default.
 - **Multi-Environment Parallel Evaluation**: Run multiple episodes in parallel across environments with vectorized conditionals and per-environment termination.
 - **Results Dashboard with Episode Videos and Cross-Experiment Analysis**: A self-contained web [dashboard](docs/dashboard.md) for browsing scenes/tasks, replaying episode videos, and comparing results across experiments.
 
@@ -27,7 +35,7 @@ See the [Ecosystem](docs/ecosystem.md) page for projects built on RoboLab.
 
 ## Getting Started
 
-Requires [uv](https://docs.astral.sh/uv/getting-started/installation/) and a system `ffmpeg` (used for video recording). The IsaacSim/IsaacLab stack is selected at install time via a mutually-exclusive extra — `isaac50` (IsaacSim 5.0 / IsaacLab 2.2.0, default) or `isaac51` (IsaacSim 5.1 / IsaacLab 2.3.2.post1). See [Requirements](#requirements) for hardware.
+Requires [uv](https://docs.astral.sh/uv/getting-started/installation/) and a system `ffmpeg` (used for video recording). The Isaac Sim/Isaac Lab stack is selected with a mutually-exclusive extra: `isaac50` (the default), `isaac51`, or `isaac60`. See [Isaac Sim 6 support](docs/isaac_sim_6.md) and [Requirements](#requirements).
 
 ### Installation
 
@@ -37,15 +45,17 @@ git clone <repo_url>
 cd robolab
 uv venv --python 3.11
 source .venv/bin/activate
-uv sync --extra isaac50          # IsaacSim 5.0 / IsaacLab 2.2.0 (default)
-# uv sync --extra isaac51        # IsaacSim 5.1 / IsaacLab 2.3.2.post1
+uv sync --extra isaac50          # Isaac Sim 5.0 / Isaac Lab 2.2.0 (default)
+# uv sync --extra isaac51        # Isaac Sim 5.1 / Isaac Lab 2.3.2.post1 (Python 3.11)
+# uv sync --python 3.12 --extra isaac60  # Isaac Sim 6.0.1 / Isaac Lab 3.0 beta
 ```
 
-The two stacks cannot coexist in one environment. To keep both available, install each into its own venv via `UV_PROJECT_ENVIRONMENT`:
+The stacks cannot coexist in one environment. To keep multiple versions available, install each into its own venv:
 
 ```bash
-UV_PROJECT_ENVIRONMENT=.venv    uv sync --extra isaac50
-UV_PROJECT_ENVIRONMENT=.venv-51 uv sync --extra isaac51
+UV_PROJECT_ENVIRONMENT=.venv-50 uv sync --python 3.11 --extra isaac50
+UV_PROJECT_ENVIRONMENT=.venv-51 uv sync --python 3.11 --extra isaac51
+UV_PROJECT_ENVIRONMENT=.venv-60 uv sync --python 3.12 --extra isaac60
 ```
 
 Verify installation:
@@ -108,6 +118,10 @@ python policies/pi0_family/run.py --policy pi05 --disable-subtask
 
 # Resume a previous run (skips completed episodes)
 python policies/pi0_family/run.py --policy pi05 --output-folder-name my_previous_run
+
+# Randomize initial object poses: move each object up to 10 cm and turn it up to 60 degrees,
+# a different layout every episode (see docs/init_pose_randomization.md)
+python policies/pi0_family/run.py --policy pi05 --init-pose-noise 0.1
 ```
 
 ## Example Tasks
@@ -154,6 +168,7 @@ Full documentation is at **[docs/README.md](docs/README.md)**, covering:
 - [Environment Registration](docs/environment_registration.md) — Combining tasks with robot/observation/action configs
 - [Inference Clients](policies/README.md) — A list of supported open-source models and clients
 - [Replaying Recorded Episodes](docs/replay.md) — Playing back recorded HDF5 episodes faithfully
+- [Initial-Pose Randomization](docs/init_pose_randomization.md) — Giving each episode a different starting layout
 - [Analysis and Results](docs/analysis.md) — Summarizing, comparing, and auditing results
 - [Dashboard](docs/dashboard.md) — Interactive web viewer for benchmark, tasks, scenes, and eval results
 - [Subtask Checking](docs/subtask.md), [Conditionals](docs/task_conditionals.md), [Event Tracking](docs/event_tracking.md)
@@ -163,12 +178,12 @@ Full documentation is at **[docs/README.md](docs/README.md)**, covering:
 
 | Dependency | Version |
 |---|---|
-| Isaac Sim | 5.0 (default) or 5.1 |
-| Isaac Lab | 2.2.0 (default) or 2.3.2.post1 |
-| Python | 3.11 |
+| Isaac Sim | 5.0 (default), 5.1, or 6.0.1 |
+| Isaac Lab | 2.2.0 (default), 2.3.2.post1, or 3.0 beta 2 patch 1 |
+| Python | 3.12 for Isaac Sim 6; 3.11 for Isaac Sim 5 |
 | Linux | Ubuntu 22.04+ |
 
-> **Note on simulator versions**: IsaacSim 5.0 and 5.1 ship different PhysX builds, so contact-rich dynamics (grasping, object settling) are not invariant across the two stacks. Benchmark results may be subject to differences in simulator dynamics between versions, and are best compared against runs on the same stack. Recorded demonstrations replay most faithfully on the stack they were recorded with.
+> **Note on simulator versions**: the stacks ship different PhysX builds, so contact-rich dynamics (grasping, object settling) are not invariant across versions. Benchmark results are best compared on the same stack. RoboLab converts recorded quaternion layouts across versions, but numerical replay fidelity still requires the original simulator stack.
 
 - **Disk space**: ~8 GB (assets account for ~7 GB)
 - **GPU**: NVIDIA RTX GPU required. Recommend 48GB+ VRAM. See [Isaac Lab's hardware requirements](https://isaac-sim.github.io/IsaacLab/main/source/setup/installation/index.html#system-requirements) for recommended GPUs and VRAM.
@@ -184,7 +199,7 @@ Third-party dependency licenses are listed in [THIRD_PARTY_NOTICES.md](./THIRD_P
 
 ```bibtex
 @inproceedings{yang2026robolab,
-    author    = {Xuning Yang and Rishit Dagli and Alex Zook and Hugo Hadfield and Ankit Goyal and Stan Birchfield and Fabio Ramos and Jonathan Tremblay},
+    author    = {Jenai Xuning Yang and Rishit Dagli and Alex Zook and Hugo Hadfield and Ankit Goyal and Stan Birchfield and Fabio Ramos and Jonathan Tremblay},
     title     = {{RoboLab: A High-Fidelity Simulation Benchmark for Analysis of Task Generalist Policies}},
     booktitle = {Proceedings of Robotics: Science and Systems},
     year      = {2026},

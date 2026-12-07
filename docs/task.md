@@ -74,6 +74,8 @@ class Task:
     terminations: TerminationCfg | Any = None
     subtasks: Any = None
     contact_object_list: list[str] | None = None
+    object_groups: list[list[str]] | None = None
+    fixed_objects: list[str] | None = None
 
     episode_length_s: int = 60*10  # 10 minutes
     attributes: list[str] = None
@@ -93,6 +95,8 @@ class Task:
 - **`subtasks`** — List of subtasks for granular progress tracking (see [Subtask Definition](#subtask-definition)).
 - **`attributes`** — Tags for categorizing tasks (e.g., `['pick_place', 'semantics']`). Automatically added as tags during environment registration.
 - **`task_name`** — Explicit name for grouping task variants. Defaults to the class name.
+- **`object_groups`** — Objects that keep their relative poses when the initial pose is randomized with `--init-pose-noise`, e.g. `[["fork", "plate", "knife"]]`. Only needed for arrangements whose objects do not touch; touching or stacked objects are grouped automatically. Names must match prim names in the scene. See [Initial-Pose Randomization](init_pose_randomization.md).
+- **`fixed_objects`** — Objects that `--init-pose-noise` never moves, e.g. `["shelf"]`. Objects touching them, or grouped with them in `object_groups`, stay in place too. Only the starting layout is affected; physics can still push them during the episode. Names must match prim names in the scene. See [Initial-Pose Randomization](init_pose_randomization.md).
 
 ## Importing Scenes
 
@@ -172,7 +176,9 @@ The `params` dict names must match the object names in `contact_object_list`. Se
 
 ## Instruction Variants
 
-A task can define a single instruction or multiple variants for evaluation under different levels of ambiguity.
+A task can define a single instruction or multiple flat instruction fields. A
+field value is always a string, but the string may represent text, a file path,
+or a URL; each policy decides how to interpret it.
 
 **Single instruction:**
 
@@ -182,7 +188,7 @@ class MyTask(Task):
     instruction: str = "Pick up the banana and place it on the plate"
 ```
 
-**Multiple variants:**
+**Multiple fields:**
 
 ```python
 @dataclass
@@ -191,37 +197,49 @@ class MyTask(Task):
     instruction = {
         "default": "Pick up the banana and place it on the plate",
         "vague": "Put stuff on the plate",
-        "specific": "Grasp the yellow banana by its middle section and place it in the center of the white ceramic plate",
+        "video": "assets/demos/banana_to_plate.mp4",
     }
 ```
 
-At runtime, a single variant is selected via the `--instruction-type` flag. Resolution order:
-1. If the requested `instruction_type` key exists, use it.
-2. Otherwise fall back to `"default"`.
-3. If neither exists, raise a `ValueError`.
+At runtime, `env_cfg.instruction` is a dictionary containing all fields. A
+policy can retrieve any value as a normal string, for example
+`instruction["vague"]` or `instruction["video"]`. During evaluation, those
+lookups are automatically recorded in `instruction_fields_used`.
 
-Tasks with a single string instruction are fully backward compatible — `instruction_type` is ignored.
+`--instruction-type vague video` limits which fields are exposed. Omitting the
+flag exposes all fields. Requested fields that the policy never reads remain in
+`instruction_fields`, but not `instruction_fields_used`.
+
+Instruction fields are opaque policy context. RoboLab does not infer behavior
+from names such as `default`, `video`, or `demo`. Context-aware policy clients
+can request selected fields once before inference starts; see
+[Evaluating a New Policy — Episode Context](policy.md#optional-send-episode-context-once).
+
+Tasks that still define a single string are supported and exposed as
+`{"default": <the string>}`. Built-in text policies select `default` (or the
+first exposed field), then send the resulting plain string to their model.
 
 See [environment_run.md](environment_run.md) for how to select an instruction type at runtime.
 
 ## Task Variants with `task_name`
 
-When creating variations of a task (e.g., with different randomization settings), use `task_name` to group them under a common name:
+When creating variations of a task (e.g., the same goal in a different scene), use `task_name` to group them under a common name:
 
 ```python
 @dataclass
-class BananaInBowlUniformInitPose10cmTask(Task):
+class BananaInBowlClutteredTask(Task):
     contact_object_list = ["banana", "bowl", "table"]
-    scene = import_scene("banana_bowl.usda", contact_object_list)
+    scene = import_scene("banana_bowl_cluttered.usda", contact_object_list)
     terminations = BananaInBowlTerminations
-    events = RandomizeInitPoseUniform
     instruction: str = "Pick up the banana and place it in the bowl"
     episode_length_s: int = 50
     attributes = ['specific', 'recognition']
     task_name = "BananaInBowlTask" # This will set the task_name to the original task for easier analysis.
 ```
 
-`task_name` defaults to the class name automatically. Setting it explicitly is only needed to group variants under a common name — this matters in [results logging and analysis](analysis.md), where `task_name` is a field in every episode result and can be used to aggregate metrics across variants (e.g., all `*10cm`, `*20cm`, `*30cm` variants share the same `task_name`).
+`task_name` defaults to the class name automatically. Setting it explicitly is only needed to group variants under a common name — this matters in [results logging and analysis](analysis.md), where `task_name` is a field in every episode result and can be used to aggregate metrics across variants.
+
+Randomized initial poses need no task variant: use `--init-pose-noise` at run time (see [Initial-Pose Randomization](init_pose_randomization.md)).
 
 
 ## Subtask Definition
@@ -273,7 +291,7 @@ env, env_cfg = create_env(env_name, device=device, num_envs=1)
 
 task_name = env_cfg._task_name        # e.g., "BananaInBowlTask"
 attributes = env_cfg._task_attributes  # e.g., ['specific', 'recognition']
-instruction = env_cfg.instruction      # resolved language instruction string
+instruction = env_cfg.instruction      # flat dict of exposed instruction fields
 ```
 
 ## Managing a Task Library
